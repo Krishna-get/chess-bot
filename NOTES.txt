@@ -1,0 +1,143 @@
+CHESSBOT LEAGUE 2026 - VERSION 1 - FULL RECORD
+==============================================
+Recorded: 4 December 2026
+Status:   working, validated, NOT submitted (we are improving it first)
+
+Files in this folder
+  bot.py       the version 1 bot (49 KB, limit 100 KB)
+  README.md    approach description for the submission (team name still to fill in)
+  NOTES.txt    this file
+  logs\        raw match logs, one PGN file, and our first draft (draft_bot_v0.py)
+
+
+1. WHERE THE BOT STANDS
+-----------------------
+Strength at 0.25 s/move (Round 1 time), measured with the kit's referee:
+  vs house level 2 ............ 10-0, 10-0 again on the Windows laptop, 4-0 in every rule variant
+  vs Stockfish 1500 ........... about even in a small sample (4 games, 2-2)
+  vs Stockfish 1900 ........... 13.0/30 = 43%   (draft: 3.0/20 = 15%)
+  vs Stockfish 2100 ........... 9.5/29 = 33%    (one extra win was a Stockfish start-up timeout, not counted)
+  vs our first draft (0.5 s) .. 19.5/20
+  Rough rating: about 1850 on Stockfish's Elo scale at this speed (Stockfish's scale is only a rough guide).
+  The kit says house level 3 is about even with Stockfish 1500. Levels 4-7 are secret.
+
+Speed (24 fixed middlegame positions, 0.25 s/move, Linux test machine):
+  about 50,000 nodes/second, depth 5-8 (average about 6)
+  On the Windows laptop: average depth 4.6 at 0.25 s (laptop is slower; the bot uses the real clock, so this is safe)
+
+Time safety (the referee allows time_limit + 0.05 s):
+  0.25 s limit: slowest move 0.185-0.196 s (also with the CPU 2x overloaded: 0.196 s)
+  0.50 s limit: slowest move 0.381-0.385 s
+  1.00 s limit: slowest move 0.769-0.773 s
+  Windows laptop, 0.25 s: slowest move 0.190-0.192 s
+
+Memory (limit 256 MB per bot process):
+  long self-play game at 1 s/move, 148 plies: peak 98 MB (was 180 MB before the cache caps were lowered)
+  validator (Linux): 31 MB (Round 1), 48 MB (Round 2 / 3)
+  Windows cannot measure it (validator warning is expected)
+
+
+2. OFFICIAL VALIDATOR (validate.py / make_submission.py)
+---------------------------------------------------------
+  Round 1 (0.25 s) ..................... PASSED (Linux and Windows)
+  Round 2 (0.5 s) ...................... PASSED
+  Round 3 (1.0 s), example-nocastling .. PASSED
+  Round 3 (1.0 s), atomic .............. PASSED
+  Rule-agnostic check: legal moves under all 8 rule sets
+  Edge cases: one legal move, promotion, en passant, Chess960 castling, mate in one: all OK
+
+Our own testbench (testbench\tests.py), Windows laptop:
+  Tactics 6/6 (mate in 1, mate in 2 queen sacrifice, hanging queen, knight fork, promotion, Black mate in 1)
+  Endgames vs a stubborn defender: KQK mate in 23 plies, KRK 19, KPK 23, KBBK 43
+  Rules: one legal, on-time move under all 9 variants
+  Timing: slowest move 0.189 s (76% of 0.25 s)
+  ALL PASSED
+
+
+3. HOW WE GOT HERE (every version and every test)
+--------------------------------------------------
+v0  our first draft (logs\draft_bot_v0.py)
+    10-0 vs level 2; 12/20 vs Stockfish 1500; 3/20 vs Stockfish 1900
+    about 58,000 nodes/s but stopped thinking at about 45% of the time limit
+    problem found: under changed rules it only checked for game end when no moves were left
+    (breaks three-check, king-of-the-hill and similar rules)
+
+v1  staged move generation, packed transposition table, reverse futility pruning, late-move
+    pruning, log-based late-move reductions, internal iterative reduction, aspiration windows,
+    pawn-structure cache, mobility, king shelter, rooks on open files, passed-pawn races,
+    endgame scaling, generic rule-agnostic search for changed rules
+    v1 vs v0: +29 =3 -8, 30.5/40 = 76%, about +200 Elo  (0.25 s)
+    all 6 rule variants: 4-0 vs level 2 each
+    speed 42,500 nodes/s (mobility costs speed)
+
+v2  mobility computed directly from attack tables, evaluation cache
+    speed 48,000 nodes/s (+13%)
+    test: v2 WITHOUT mobility vs v2: 57.5/120 = 47.9% -> mobility kept (about +14 Elo, not significant)
+
+v3  v2 + king-attack term (pressure on the squares around the enemy king)
+    v3 vs v2: +40 =35 -45, 57.5/120 = 47.9% -> REJECTED (no gain)
+
+v4  v2 + transposition table in quiescence search, skip quiet-move generation at futile nodes,
+    keep deepening until 70% of the time (was 42%), score drifts towards a draw as the 50-move
+    counter rises (only with pawns on the board), bishop + knight corner term
+    v4 vs v2: +47 =26 -47, 60/120 = 50.0% -> kept (neutral; the time use is sound in principle)
+    note: the 50-move drift first slowed the two-bishop mate (63-93 plies) -> limited to positions with pawns
+
+v5  clean rewrite of v4 with comments; fixed: the current position was not in the repetition set
+    vs Stockfish 1900: 13.0/30; vs Stockfish 2100: 9.5/29
+    memory: 180 MB peak at 1 s -> caches lowered (TT 700k -> 400k entries, eval cache 300k -> 150k) -> 98 MB
+    all variants at 1.0 s: 2-0 vs level 2 each, slowest move 0.773 s
+
+v6  = VERSION 1 (this folder)
+    changed rules: automatic choice. Rule-safe fast search (re-scores every position from scratch,
+    uses the board's own position key and end-of-game checks) unless the board class redefines how
+    a game ends; then the fully generic search. If the fast search raises an error, the bot switches
+    to the generic search for the rest of the game and re-searches the move.
+    fixed: crash on drop moves (crazyhouse) in the quiescence ordering
+    rule-safe fast vs generic search, 0.25 s:
+      no-castling 10/10 (0.5 s: 9.5/10), king-of-the-hill 5/6, three-check 6/8, crazyhouse 6/8,
+      antichess 4/8 and 5/6, atomic 3/6 (atomic uses the generic search in both)
+    v6 vs v0 at 0.5 s: +19 =1 -0
+    speed 50,900 nodes/s, same depth as v5
+
+
+4. SETTINGS IN VERSION 1 (top of bot.py)
+----------------------------------------
+  HARD_FRACTION = 0.78    stop at 78% of time_limit ...
+  SAFETY = 0.012          ... minus 12 ms
+  new iteration only before 70% of time_limit
+  CONTEMPT = 12           a draw counts as -12 for us
+  FAST_FOR_VARIANTS = None  (automatic)
+  Material MG: P 90  N 330  B 345  R 480  Q 980
+  Material EG: P 120 N 290  B 310  R 530  Q 950
+  Passed pawn MG by rank: 0 4 8 14 26 46 72 ; EG: 0 10 16 30 52 86 130
+  Bishop pair 22 / 45; rook open file 22 / 8, half-open 10 / 4
+  Isolated -10 / -14; doubled -8 / -18
+  Mobility per square: N 4/4, B 4/4, R 2/4, Q 1/2
+  Pruning: reverse futility 75 per ply (depth <= 6), futility 110 / 210 / 310 (depth 1-3),
+           late-move pruning after 5 / 8 / 13 / 20 quiet moves (depth 1-4),
+           null move R = 3 + depth/4 (+ up to 2 more when far above beta)
+  Caches: transposition table 400,000 entries, eval cache 150,000, pawn cache 60,000
+
+
+5. KNOWN WEAKNESSES / IDEAS FOR VERSION 2
+-----------------------------------------
+  - Evaluation weights are hand-picked guesses, never tuned against data.
+  - Cannot mate with bishop + knight vs lone king (rare).
+  - Python speed: full legal move generation is the biggest single cost (about 27 us per position).
+  - King-attack term hurt in its first form; a smaller, tuned version might help.
+  - Ideas not tried yet: tuning the evaluation on game data, static exchange evaluation for captures,
+    counter-move heuristic, checks in quiescence search, tuning pruning margins, using more of the time.
+
+
+6. HOW TO RE-RUN THE TESTS (from the kit folder, Windows PowerShell)
+--------------------------------------------------------------------
+  python testbench\tests.py my_bot
+  python testbench\match.py my_bot level2 --games 10
+  python testbench\match.py my_bot sf1900 --games 30          (needs Stockfish)
+  python testbench\bench.py my_bot
+  python testbench\memtest.py my_bot 1.0 200
+  python make_submission.py
+  python validate.py submission.zip --round 2
+  python validate.py submission.zip --round 3 --variant example-nocastling
+  Note: Windows Python is 3.14, the arena uses 3.11.
